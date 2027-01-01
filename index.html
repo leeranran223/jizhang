@@ -72,9 +72,9 @@ main{display:grid;gap:36px;padding-block:28px 110px}
 </style>
 <main class="wrap">
   <section class="side">
-    <div class="head"><h2>我的账户</h2><button id="addacc">加账户</button></div>
+    <div class="head"><h2><button class="fold" id="fold-accs" data-fold="accs" aria-controls="accs">我的账户<small id="sum-accs"></small></button></h2><button id="addacc">加账户</button></div>
     <div id="accs"></div>
-    <div class="cats"><div class="head"><h2>每月要付</h2><button id="addbill">加一项</button></div><div id="bills"></div></div>
+    <div class="cats"><div class="head"><h2><button class="fold" id="fold-bills" data-fold="bills" aria-controls="bills">每月要付<small id="sum-bills"></small></button></h2><button id="addbill">加一项</button></div><div id="bills"></div></div>
     <div class="cats"><div class="head"><h2>钱花在哪儿</h2></div><div id="cats"></div></div>
   </section>
 <style>
@@ -93,15 +93,20 @@ dialog textarea{display:block;width:100%;border:1px solid var(--line);border-rad
 dialog input,dialog select{display:block;width:100%;min-height:46px;border:1px solid var(--line);border-radius:6px;background:var(--field);padding:0 12px;margin-top:4px;color:var(--ink);font-size:16px}
 .act{display:flex;gap:8px;margin-top:20px}.act .ok{margin-left:auto;background:var(--red);border-color:var(--red);color:#fff}
 .err{color:var(--hot);margin:10px 0 0}
+.head{gap:12px}.head h2{flex:1}
+.head .fold{display:block;position:relative;width:100%;border:0;border-radius:0;padding:4px 0 4px 24px;text-align:left;white-space:normal;line-height:1.3}
+.fold::before{content:"";position:absolute;left:3px;top:13px;width:8px;height:8px;border:solid var(--hot);border-width:0 2.5px 2.5px 0;transform:rotate(-45deg);transition:transform .15s}
+.fold[aria-expanded=true]::before{transform:rotate(45deg);top:11px}
+.fold small{display:block;font-size:14px;font-weight:400;color:var(--soft)}.fold small.warn{color:var(--hot);font-weight:600}
 dialog .chk{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink);font-size:16px}dialog .chk input{width:22px;min-height:22px;height:22px;margin:0;flex:none;accent-color:var(--red)}
 .quick{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.hint{font-size:14px;color:var(--soft);margin:8px 0 0}
 </style>
   <section>
-    <div class="head"><h2>明细</h2><button id="csv" hidden>导出表格</button></div>
+    <div class="head"><h2><button class="fold" id="fold-list" data-fold="list" aria-controls="list">明细<small id="sum-list"></small></button></h2><button id="csv" hidden>导出表格</button></div>
     <div id="list"></div>
     <div class="cats"><h2>备份</h2><p class="hint" id="bkt"></p>
       <div class="act" style="margin-top:10px"><button id="save">备份账本</button><button id="load">恢复备份</button><input type="file" id="file" accept=".json,application/json" hidden></div></div>
-    <div class="cats"><h2 id="syh">和 Duet 看板同步</h2><p class="hint" id="syt">平时不用管。连上网后：① 这里点“复制给看板”，到 Claude 的看板里粘贴；② 看板里点“复制给手机版”，回到这里粘贴。</p>
+    <div class="cats" id="sybox" hidden><h2 id="syh">和 Duet 看板同步</h2><p class="hint" id="syt">平时不用管。连上网后：① 这里点“复制给看板”，到 Claude 的看板里粘贴；② 看板里点“复制给手机版”，回到这里粘贴。</p>
       <div class="act" style="margin-top:10px"><button id="syout">复制给看板</button><button id="syin">粘贴看板的账本</button></div></div>
   </section>
 </main>
@@ -175,6 +180,7 @@ function localParse(raw,ctx){
 
   // ---- 名字 ----
   const bare=s=>s.replace(/[\d\s]+$/,'').replace(/\s.*$/,'');
+  const coreOf=a=>{const s=bare(a.name);return s.replace(/(钱包|银行|信用卡|借记卡|储蓄卡|卡)$/,'')||s};
   const BANK={农业:'农行',建设:'建行',招商:'招行',工商:'工行',交通:'交行',中国:'中行'};
   const names=[];
   for(const b of bills){
@@ -189,6 +195,7 @@ function localParse(raw,ctx){
     const s=bare(a.name),al=new Set([a.name,a.name.replace(/\s/g,'')]),core=s.replace(/(钱包|银行|信用卡|借记卡|储蓄卡|卡)$/,'')||s;
     al.add(s);if(core==='上海'||core==='中国'||core==='交通'||core==='滴滴'){al.add(core+'银行');al.add(core+'卡');al.add(core+'钱包')}else al.add(core);
     if(BANK[core])al.add(BANK[core]);
+    for(const f in BANK)if(BANK[f]===core&&f!=='中国'&&f!=='交通'){al.add(f);al.add(f+'银行')}
     const tail=a.name.match(/\d{4}$/);if(tail){al.add('尾号'+tail[0])}
     for(const n of al)if(n&&n!=='上海'&&n!=='中国'&&n!=='交通'&&n!=='滴滴')names.push({n,t:'a',o:a});
     if(core==='滴滴'||core==='上海')names.push({n:core,t:'a',o:a,weak:true});
@@ -209,11 +216,13 @@ function localParse(raw,ctx){
         if(x.t==='a')len+=ext[0].length;
         // 同名的借记卡和信用卡，按说法选
         let o=x.o;
-        if(x.t==='a'){const same=accounts.filter(a=>bare(a.name)===bare(o.name));if(same.length>1&&x.n!==o.name&&x.n!==o.name.replace(/\s/g,'')&&!/\d/.test(x.n)){
+        if(x.t==='a'){const same=accounts.filter(a=>coreOf(a)===coreOf(o));
+          // 说的是信用卡、账本里只有借记卡（或反过来）：不是同一个账户
+          const wc=/信用卡/.test(ext[0]),wd=/借记卡|储蓄卡/.test(ext[0]);if(!x.n.includes('卡')&&(wc&&!same.some(a=>a.kind==='c')||wd&&!same.some(a=>a.kind==='d')))continue;if(same.length>1&&(/^(还|刷)/.test(pre)&&x.n===coreOf(o)||x.n!==o.name&&x.n!==o.name.replace(/\s/g,''))&&!/\d/.test(x.n)){
           // 两个支付宝这种：说了后面的名字就按名字，没说就用不是备用的那个
           const suf=a=>a.name.slice(bare(a.name).length).trim(),hitS=same.find(a=>/^[^\d\s]/.test(suf(a))&&post.trim().toLowerCase().startsWith(suf(a).slice(0,2).toLowerCase()));
           if(hitS){o=hitS;const sf=suf(o).toLowerCase(),ps=post.toLowerCase();let k=ps.length-ps.trimStart().length,q=0;while(q<sf.length&&ps[k+q]===sf[q])q++;len=x.n.length+k+q}else{const c=/信用卡/.test(ext[0])||/^(还|刷)/.test(pre);o=same.find(a=>(a.kind==='c')===c&&!a.res)||same.find(a=>(a.kind==='c')===c)||o}}}
-        const k=String.fromCharCode(0xE000+hit.length);hit.push({...x,o,i});
+        const k=String.fromCharCode(0xE000+hit.length);hit.push({...x,o,i,raw:out.slice(i,i+len)});
         out=out.slice(0,i)+k+out.slice(i+len);break;
       }
     }
@@ -250,7 +259,7 @@ function localParse(raw,ctx){
     ['订阅服务',/订阅|会员|icloud|claude|chatgpt|gpt|spotify|netflix|gemini|google|云存储|网盘|vpn|节点|月费|年费/i],
     ['水电通讯',/电费|水费|燃气|煤气|话费|宽带|流量|物业|网费/],
     ['买菜日用',/买菜|超市|盒马|日用|纸巾|洗衣|牙膏|洗发|沐浴|水果|蔬菜|菜场|山姆|叮咚|猪肉|鸡蛋|牛奶|垃圾袋/],
-    ['餐饮',/吃|饭|餐|咖啡|奶茶|外卖|面条|面(?!膜|霜|包车)|火锅|烧烤|零食|饮料|麦当劳|肯德基|瑞幸|星巴克|美团|饿了么|夜宵|早点|包子|酒(?!店)|茶|粥|饺|馄饨|小吃|蛋糕|冰淇淋|可乐|水(?!费|电|暖|管)/],
+    ['餐饮',/吃|饭|餐|咖啡|奶茶|外卖|面条|(?<![里上外下前后方表])面(?!膜|霜|包车|积|试)|火锅|烧烤|零食|饮料|麦当劳|肯德基|瑞幸|星巴克|美团|饿了么|夜宵|早点|包子|酒(?!店)|茶|粥|饺|馄饨|小吃|蛋糕|冰淇淋|可乐|水(?!费|电|暖|管)/],
     ['娱乐',/电影|游戏|ktv|唱歌|门票|演唱会|剧本杀|酒吧|充值|景点|彩票/i],
     ['人情',/红包|礼物|份子|随礼|请客|送礼|礼金|借给/],
     ['孝敬父母',/妈|爸|父母|孝敬/],
@@ -280,7 +289,7 @@ function localParse(raw,ctx){
   // ---- 拆小句 ----
   const monthly=/每个?月/.test(text)&&/固定|要付|要还|要交/.test(text);
   let parts=[];
-  for(const p of text.split(/[，。；、;！!？?\n]+|,(?!\d{3})|然后|还有(?=[^\d\s])|另外/)){
+  for(const p of text.split(/[，。；、;！!？?\n]+|,(?!\d{3})|然后|(?<!里面|里|上面|上|现在)还有(?=[^\d\s余])|另外/)){
     if(!p||!p.trim())continue;
     const m=mask(p.trim());let s=m.s,am=amounts(s);
     if(am.length<2){parts.push({s,hit:m.hit,src:p.trim()});continue}
@@ -301,15 +310,101 @@ function localParse(raw,ctx){
     }
   }
 
+  // ---- 整句的命令：删、改名、设备用、查账 ----
+  const cmd=(()=>{
+    const t=text.replace(/[。！!？?]+$/,'').trim(),has=w=>t.toLowerCase().includes(w.toLowerCase());
+    const pickName=(list,key)=>{let best=null;for(const x of list){const a=new Set([x.name,x.name.replace(/\s/g,''),key(x)]);if(BANK[key(x)])a.add(BANK[key(x)]);for(const f in BANK)if(BANK[f]===key(x))a.add(f);if(/汽车|车贷/.test(x.name)){a.add('汽车分期');a.add('车贷')}
+      for(const n of a)if(n&&n.length>1&&has(n)){const sc=n.length*2+(x.kind==='c'&&/信用卡/.test(t)?1:0)+(x.kind==='d'&&/借记|储蓄/.test(t)?1:0)+(x.res?0:.5)+(/^[^\d\s]/.test(x.name.slice(bare(x.name).length).trim())&&has(x.name.slice(bare(x.name).length).trim().slice(0,2))?3:0);if(!best||sc>best.sc)best={x,n,sc}}}return best};
+    const A=pickName(accounts,coreOf),B=pickName(bills,b=>bare(b.name));
+    const am=amounts(mask(t).s),mon=(n=>{const d=new Date(today.slice(0,7)+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);return d.toISOString().slice(0,7)});
+    // 查账
+    if(!am.length&&/多少|几笔|哪些|什么没还|还没还|查一下|查查|看一下|看看|明细/.test(t)&&!/删|改成|改为/.test(t)){
+      if(/没还|没付|要还|要付|该还|待付|还要还|还要付/.test(t)&&!A)return [{op:'query',what:'due'}];
+      const d=dateOf(t).d;let from,to;
+      if(/上个?月/.test(t)){from=mon(-1)+'-01';to=mon(-1)+'-31'}
+      else if(d&&/昨|前天|今|[号日]/.test(t)){from=to=d}
+      else if(/这周|本周|这个?星期/.test(t)){const w=(new Date(today+'T00:00:00Z').getUTCDay()+6)%7;from=shift(-w);to=today}
+      else if(/最近(\d+|[一两三四五六七八九十]+)天/.test(t)){const n=t.match(/最近(\d+|[一两三四五六七八九十]+)天/)[1];from=shift(1-(+n||cn2n(n)));to=today}
+      else if(/今年/.test(t)){from=today.slice(0,4)+'-01-01';to=today}
+      else{const m=t.match(/(\d{1,2})月/);const k=m?(m[1]>+today.slice(5,7)?+today.slice(0,4)-1:today.slice(0,4))+'-'+m[1].padStart(2,'0'):mon(0);from=k+'-01';to=k+'-31'}
+      if(/收入|赚|进账|入账|挣/.test(t))return [{op:'query',what:'income',from,to}];
+      if(/花(?!呗)|消费|支出|用了|刷了|用掉|明细/.test(t)){
+        let c=ctx.EXP.find(x=>has(x))||'',w='';
+        if(!c){const rest=t.replace(/(上个?|这个?|本)月|本周|这周|这个?星期|今年|今天|昨天|前天|最近.*?天|\d{1,2}月(\d{1,2}[号日])?|一共|总共|我|在|上|的钱|花(?!呗)了?|消费了?|支出|用了?|刷了?|多少|钱|几笔|查一下|看看|看一下|是|了|的|有|哪些|明细|[？?，,]/g,'').trim();const r2=A?rest.replace(A.n,'').trim():rest;
+          if(r2){const g=CAT.find(([,re])=>re.test(r2));if(/^(吃|吃饭|吃喝|饭)$/.test(r2))c='餐饮';else if(all.some(x=>x.n&&x.n.includes(r2)))w=r2;else if(g)c=g[0];else w=r2}}
+        return [{op:'query',what:'spend',from,to,cat:c,word:w,acc:A&&!/微信钱包消费/.test(t)?A.x.id:''}]}
+      if(A)return [{op:'query',what:'balance',acc:A.x.id}];
+      if(/花呗|白条|月付|支付宝|微信|现金|信用卡|[^\s]行(?!卡)/.test(t))return {ask:'账本里没有这个账户。'};
+      if(/钱|余额|剩/.test(t))return [{op:'query',what:'balance'}];
+    }
+    // 改名
+    let m=t.match(/(?:改名叫|改名为|改名成|改名|名字改成|名字改为|名称改成|改叫|重命名为|重命名成)\s*[“"]?([^“”",，]{1,20})/);
+    if(m&&(A||B)){const nn=m[1].replace(/[吧了]$/,'').trim(),before=t.slice(0,m.index),b2=B&&before.includes(B.n)&&(!A||!before.includes(A.n)||/每月/.test(before));return [b2?{op:'bill',id:B.x.id,newName:nn}:{op:'account',id:A.x.id,newName:nn}]}
+    // 备用、用途
+    if(A&&/备用|应急/.test(t)&&!am.length&&/设|算|当|标|改|作为|取消|是/.test(t))return [{op:'account',id:A.x.id,res:!/不算|不是|取消|别算|不当/.test(t)}];
+    m=t.match(/(?:平时|主要|专门|以后|一般)(?:都)?(?:是)?(?:用来|拿来|用于)(.{1,30})/);if(A&&m&&!am.length)return [{op:'account',id:A.x.id,use:m[1].replace(/[的吧了。]+$/,'')}];
+    // 已经付过、不扣余额
+    if(B&&!am.length&&/不扣|别扣|不用扣|不要扣/.test(t)&&/付|还|交/.test(t))return [{op:'paid',id:B.x.id}];
+    // 找以前的某一笔
+    const find=q=>{const {d,s:q2}=dateOf(q),dated=d&&/昨|前天|今|[号日]/.test(q),a=amounts(mask(q).s).at(-1)?.v,
+      w=q2.replace(/把|将|给我|帮我|请|删除|删掉|删了|去掉|移除|撤掉|不要了?|那一?笔|这一?笔|那条|这条|记录|账目|消费|支出|收入|花销|的|了|元|掉/g,'').replace(/¥?\d+(\.\d+)?/g,'').trim();
+      const wd=A?w.replace(A.n,'').trim():w;
+      const hit=all.filter(x=>(!dated||x.d===d)&&(a==null||Math.round(a*100)===x.a)&&(!wd||x.n&&(x.n.includes(wd)||wd.includes(x.n))||x.c===wd)&&(!A||!w.includes(A.n)||x.acc===A.x.id||x.to===A.x.id));
+      return wd||a!=null||dated?hit[0]:null};
+    // 删
+    if(/删除|删掉|删了|删去|去掉|移除|注销|销户|关闭|关掉|撤掉|不要了|还清了|不用还了|不用付了|取消/.test(t)&&!/刚才|刚刚|上一?笔/.test(t)){
+      const txw=/那一?笔|这一?笔|那条|这条|记录|消费|支出|花销|账目/.test(t)||am.length>0||/昨天|前天|今天/.test(t);
+      if(!txw){
+        if(B&&(/每个?月|还清|不用还|不用付/.test(t)||!A||B.n.length>A.n.length)&&!/账户|账号|户头|银行卡/.test(t))return [{op:'delBill',id:B.x.id}];
+        if(A&&(/账户|账号|户头|卡|钱包|注销|销户|关闭|关掉/.test(t)||/删|去掉|移除|不要了/.test(t)))return [{op:'delAccount',id:A.x.id}];
+      }
+      const x=find(t);if(x)return [{op:'delete',id:x.id}];
+      if(/删|去掉|移除|注销|销户|关闭/.test(t)&&!/花|买|付了/.test(t))return {ask:'没找到要删的那一项。说具体一点，比如“删掉昨天的打车”“删除中国银行账户”。'};
+    }
+    // 改以前的某一笔
+    m=t.match(/^(?:把|将)?(.{1,24}?)(?:那一?笔|这一?笔|那条)?(?:的)?(?:金额|分类|账户|日期)?(?:改成|改为|改到|换成|应该是)(.{1,24})$/);
+    if(m&&!/刚才|刚刚|上一?笔/.test(t)&&(/那一?笔|这一?笔|那条/.test(t)||!B&&!(A&&m[1].includes(A.n)))){
+      const x=find(m[1]);if(x){const o={op:'edit',id:x.id},v=m[2],va=amounts(mask(v).s).at(-1),vh=mask(v).hit.find(h=>h.t==='a'),C=[...ctx.EXP,...ctx.INC].find(c=>v.includes(c)),dd=dateOf(v);
+        if(dd.d&&/昨|前天|今天|[号日]/.test(v))o.date=dd.d;else if(va)o.amount=va.v;if(vh)o.acc=vh.o.id;if(C)o.cat=C;
+        if(Object.keys(o).length===2)o.note=v.replace(/[吧了]$/,'');return [o]}
+      if(/那一?笔|那条/.test(t))return {ask:'没找到那一笔，点明细里那一行直接改也行。'};
+    }
+    return null;
+  })();
+  if(cmd)return cmd.ask?{ops:[],ask:cmd.ask}:{ops:cmd,ask:''};
+
   const ops=[],asks=[];let carry='',balMode=false,pendingAcc='';
   const used=(c,t)=>[...c.s].filter(isHit).map(x=>({...c.hit[x.charCodeAt(0)-0xE000],p:c.s.indexOf(x)})).filter(h=>h.t===t);
   const byUse=s=>accounts.find(a=>a.use&&a.use.split(/[\s，,、和]+/).map(w=>w.replace(/收入|消费|订阅|平时|日常|主要|用|付|刷卡/g,'')).some(w=>w.length>1&&s.toLowerCase().includes(w.toLowerCase())));
   const daily=()=>accounts.find(a=>a.kind==='c'&&/日常|平时|刷卡|消费/.test(a.use||''))||(accounts.filter(a=>a.kind==='c').length===1?accounts.find(a=>a.kind==='c'):null);
-  const SPEND=/买|吃|花|付|刷|打车|加油|充|交了|喝/;
+  const SPEND={test:x=>/买|吃|花(?!呗)|付|刷|打车|加油|充|交了|喝/.test(x.replace(/支付宝|月付/g,''))};
   const everyAcc=parts.find(c=>/都|全/.test(c.s)&&used(c,'a').length&&!amounts(c.s).length);
   const defAcc=everyAcc?used(everyAcc,'a')[0].o.id:'';
 
+  // “建一个中国银行的储蓄账户，里面有余额 200”
+  const MAKE=/^(请|帮我|给我|我要|我想|麻烦|再|然后|先|把)*(新建|建立|创建|新增|添加|增加|新开|开通|开|建|加|弄)(了)?(一个|一张|个|张|一下)?(?!设|行|油|菜|班|餐)/;
+  const kindOf=n=>/信用卡|贷记卡|花呗|白条|月付/.test(n)?'c':/微信|支付宝|钱包|现金|零钱/.test(n)?'w':'d';
+  const cleanName=n=>n.replace(/(里面|里|上面|上|现在|目前|现有|还|有|余额|剩下|剩|是|为|欠款|欠|待还|一共|大概|[：:，,\s])+$/,'').replace(/的?(储蓄|借记|普通|信用卡|贷记卡)?(账户|账号|帐户|帐号|户头)$/,m=>/信用卡/.test(m)?'信用卡':'').replace(/的?(借记卡|储蓄卡|银行卡)$|的卡$/,'').replace(/的$/,'').replace(/^(我的|我|一个|一张|个|张|新的)/,'').trim();
+  let made=null;
+
   for(const c of parts){
+    {
+      const full=[...c.s].map(x=>isHit(x)?c.hit[x.charCodeAt(0)-0xE000].raw:x).join('').trim();
+      if(MAKE.test(full)&&/账户|账号|帐户|帐号|户头|卡|钱包|支付宝|微信|花呗|白条|现金/.test(full)&&!/花了|付了|充|买|刷/.test(full)){
+        const body=full.replace(MAKE,''),am=amounts(c.s),num=am.length?am.at(-1).v:null,kind=kindOf(body);
+        let nm=cleanName(body.replace(/尾号\s*(\d{4})/,'$1').replace(num===null?/$^/:new RegExp('[，,\\s]*'+String(num).replace('.','\\.')+'(元|块钱?)?.*$'),''));
+        nm=nm.replace(/(里面|里|有|余额|欠|待还)+.*$/,'').replace(/的$/,'').trim().slice(0,20);
+        if(nm){
+          if(accounts.some(a=>a.name===nm&&a.kind===kind)){asks.push(`“${nm}”已经有了。要改余额就说“${nm}现在有多少”。`);made=null}
+          else{made={op:'account',id:'',name:nm,kind,balance:num??0};ops.push(made);if(num!==null)made=null;balMode=true}
+          continue;
+        }
+      }
+      if(made){ // 接着说的余额
+        const am=amounts(c.s);if(am.length&&/^(它|这张卡|这个账户|卡|账户)?(里面|里|上面|上)?(现在|目前|还|已经)?(有|余额|剩|欠|待还|是|放了|存了)/.test(full)){made.balance=am.at(-1).v;made=null;continue}
+        made=null;
+      }
+    }
     const ac=used(c,'a'),bl=used(c,'b');let s=c.s;
     // 改、删上一笔
     if(/刚才|刚刚|上一?笔|那笔/.test(s)&&/改|换|不是|删|去掉|不要|算错|记错|应该/.test(s)){
@@ -359,12 +454,12 @@ function localParse(raw,ctx){
     }
     const plain=s.replace(/[\uE000-\uE0ff]/g,'').replace(/¥?\d+(\.\d+)?元?/g,'').trim();
     // 报余额
-    const isBal=/余额|还剩|剩下|里有|现在有|目前有|待还|还?欠/.test(s)||/[\uE000-\uE0ff]\s*(里|上)?(还|只|大概)?(有|剩)\s*¥?\d/.test(s)||/^(还|只)?有$/.test(plain)||balMode&&ac.length===1&&!plain;
+    const isBal=/余额|还剩|剩下|里有|里面有|现在有|目前有|待还|还?欠/.test(s)||/[\uE000-\uE0ff]\s*(里面|里|上)?(现在)?(还|只|大概)?(有|剩)\s*¥?\d/.test(s)||/^(还|只)?有$/.test(plain)||balMode&&ac.length===1&&!plain;
     if(ac.length&&isBal&&!/转|付|刷/.test(plain)){ops.push({op:'account',id:own,balance:amt});balMode=true;continue}
-    const nw=s.match(/^(?:我的?|还有)?\s*([^\d\s]{2,12}?)(?:里|上)?(?:现在|目前)?(?:还)?(有|余额|剩|待还|欠)(?:是|为)?\s*¥?\d/);
-    if(!ac.length&&nw&&!SPEND.test(nw[1])){const n=nw[1].replace(/(我的?|里)$/,''),cr=/信用卡|花呗|白条|月付/.test(n)||/欠|待还/.test(nw[2]);
-      ops.push({op:'account',id:'',name:n.replace(/(借记卡|储蓄卡|信用卡|卡)$/,'')||n,kind:cr?'c':/微信|支付宝|钱包|现金|零钱/.test(n)?'w':'d',balance:amt});balMode=true;continue}
-    if(!ac.length&&balMode&&/^[^\d]{2,8}$/.test(plain)&&!SPEND.test(plain)){const n=note(plain);if(n){ops.push({op:'account',id:'',name:n.replace(/卡$/,''),kind:/微信|支付宝|钱包|现金/.test(n)?'w':/信用卡/.test(n)?'c':'d',balance:amt});continue}}
+    const nw=s.match(/^(?:我的?|还有)?\s*([^\d\s]{2,16}?)(?:里面|里|上)?(?:现在|目前)?(?:还)?(有余额|余额有|有|余额|剩|待还|欠)(?:是|为)?\s*¥?\d/);
+    if(!ac.length&&nw&&!SPEND.test(nw[1])){const n=nw[1].replace(/(我的?|里)$/,'').replace(/的?(储蓄|借记)?(账户|账号|帐户|户头)$/,''),cr=/信用卡|花呗|白条|月付/.test(n)||/欠|待还/.test(nw[2]);
+      ops.push({op:'account',id:'',name:cr&&accounts.some(a=>coreOf(a)===n.replace(/信用卡$/,''))||ops.some(o=>o.op==='account'&&o.name===n.replace(/信用卡$/,''))?n:n.replace(/(借记卡|储蓄卡|信用卡|卡)$/,'')||n,kind:cr?'c':/微信|支付宝|钱包|现金|零钱/.test(n)?'w':'d',balance:amt});balMode=true;continue}
+    if(!ac.length&&balMode&&/^[^\d]{2,8}$/.test(plain)&&!SPEND.test(plain)){const n=note(plain);if(n){ops.push({op:'account',id:'',name:/信用卡/.test(n)?n:n.replace(/(借记|储蓄)?卡$/,''),kind:/微信|支付宝|钱包|现金/.test(n)?'w':/信用卡|花呗|白条|月付/.test(n)?'c':'d',balance:amt});continue}}
     // 转账、还信用卡、提现
     const cc=ac.find(x=>x.o.kind==='c');
     if(cc&&/还/.test(s)){const f=ac.find(x=>x!==cc);ops.push({op:'add',type:'t',amount:amt,acc:f?.o.id||defAcc||(accounts.find(a=>a.id===carry)?.kind==='c'?'':carry),to:cc.o.id,note:'还'+cc.o.name,date});continue}
@@ -483,6 +578,22 @@ const forM=(b,t)=>t.f||(b.day&&b.day<=15&&+t.d.slice(8)>=25?nextM(t.m):t.m);
 const paid=(b,txs,m)=>txs.filter(t=>forM(b,t)===m).filter(t=>t.b?t.b===b.id:t.k==='e'?(t.n||'').includes(b.name)||b.cat!=='分期还款'&&FIX.includes(b.cat)&&t.c===b.cat:t.k==='t'&&accs.get(t.to)?.kind==='l'&&accs.get(t.to).name===b.name);
 const say=t=>{$('msg').textContent=t};
 
+// ---------- 折叠 ----------
+let fold={};try{fold=JSON.parse(localStorage.getItem('jizhang-fold')||'{}')||{}}catch{}
+function setFold(k,v){fold={...fold,[k]:v};try{localStorage.setItem('jizhang-fold',JSON.stringify(fold))}catch{}}
+// 没东西时总是展开，好看到怎么开始；有东西时默认收起，之后记住上次的选择
+function applyFold(k,empty,sum,warn){
+  const open=empty||!!fold[k];$(k).hidden=!open;$('fold-'+k).setAttribute('aria-expanded',open);
+  $('sum-'+k).textContent=sum;$('sum-'+k).className=warn?'warn':'';
+}
+for(const b of document.querySelectorAll('[data-fold]'))b.onclick=()=>{setFold(b.dataset.fold,b.getAttribute('aria-expanded')!=='true');render()};
+
+function dueList(m){
+  const txs=all(),mt=txs.filter(t=>t.m===m),list=accList(),isCur=m===today().slice(0,7),sum=a=>a.reduce((s,t)=>s+t.a,0),bal={get:id=>(accs.get(id)?.base||0)+flow(id,txs)};
+  return [...billList().map(b=>{const ps=paid(b,txs,m);return {id:b.id,name:b.name,day:b.day,cat:b.cat,from:accs.get(b.acc)?.name||'',ok:ps.length>0||!!b.skip?.[m],v:ps.length?sum(ps):b.a,show:ps.length||m>=(b.from||'')}}),
+    ...list.filter(a=>a.kind==='c').map(a=>{const ps=mt.filter(t=>t.k==='t'&&t.to===a.id),owe=Math.max(0,-bal.get(a.id));return {id:a.id,card:true,name:a.name,day:a.day||0,cat:'信用卡',from:'',ok:ps.length>0||!owe,v:ps.length?sum(ps):owe,show:ps.length||isCur}})]
+    .filter(x=>x.show).sort((x,y)=>(x.day||99)-(y.day||99));
+}
 // ---------- 画面 ----------
 function render(){
   const txs=all(),mt=txs.filter(t=>t.m===view).sort((a,b)=>b.d.localeCompare(a.d)||(b.ts||0)-(a.ts||0)),list=accList();
@@ -495,9 +606,7 @@ function render(){
   $('daily').textContent=yuan(sum(ex)-fix);
   const bal=new Map(list.map(a=>[a.id,(a.base||0)+flow(a.id,txs)]));
   const cur=view===today().slice(0,7);
-  const due=[...billList().map(b=>{const ps=paid(b,txs,view);return {id:b.id,name:b.name,day:b.day,cat:b.cat,from:accs.get(b.acc)?.name||'',ok:ps.length>0||!!b.skip?.[view],v:ps.length?sum(ps):b.a,show:ps.length||view>=(b.from||'')}}),
-    ...list.filter(a=>a.kind==='c').map(a=>{const ps=mt.filter(t=>t.k==='t'&&t.to===a.id),owe=Math.max(0,-bal.get(a.id));return {id:a.id,card:true,name:a.name,day:a.day||0,cat:'信用卡',from:'',ok:ps.length>0||!owe,v:ps.length?sum(ps):owe,show:ps.length||cur}})]
-    .filter(x=>x.show).sort((x,y)=>(x.day||99)-(y.day||99));
+  const due=dueList(view);
   const left=due.reduce((s,x)=>s+(x.ok?0:x.v),0);
   const tot=f=>list.filter(f).reduce((s,a)=>s+bal.get(a.id),0),own=tot(a=>!debt(a.kind)&&!a.res);
   const sub=[['固定和还款',fix],['收入',sum(mt.filter(t=>t.k==='i'))],['手头的钱',own]];
@@ -524,6 +633,11 @@ function render(){
       +(!t.acc&&list.length?`<div class="pick">还没扣款，用的哪个？${list.filter(a=>a.id!==t.to).map(a=>`<button data-set="${esc(t.id)}" data-to="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>`:'')+'</div>';
   }
   $('list').innerHTML=h||`<p class="empty">${isReady()?'这个月还没有记录。':'正在读取…'}</p>`;
+  applyFold('accs',!list.length,list.length?`${list.length} 个，手头的钱 ${yuan(own)}`:'');
+  const wait=due.filter(x=>!x.ok),now=cur?wait.filter(x=>x.day&&dueDay(x.day,view)<=+today().slice(8)):[];
+  applyFold('bills',!due.length,!due.length?'':now.length?`${now.map(x=>x.name).join('、')} 到期了`:wait.length?`还有 ${wait.length} 笔，${yuan(left)}`:'这个月都付了',now.length);
+  const noAcc=list.length?mt.filter(t=>!t.acc).length:0;
+  applyFold('list',!mt.length,!mt.length?'':noAcc?`${noAcc} 笔还没选账户，点开选一下`:`${mt.length} 笔`,noAcc);
   $('csv').hidden=!downloads||!txs.length;
   $('go').disabled=busy||!isReady()||!sample;
   $('hand').disabled=$('addacc').disabled=$('addbill').disabled=!isReady();
@@ -549,25 +663,39 @@ async function writeAll(ws){
 }
 function commit(ws,text,canUndo=true){
   const inv=inverse(ws);
+  if(accs.size&&ws.some(w=>w.t==='tx'&&w.v&&!w.v.acc))setFold('list',true);
   queue=queue.then(()=>writeAll(ws)).then(()=>{if(text)toast(text,canUndo?inv:null);return true})
     .catch(e=>{say(e.code==='quota_exceeded'?'账本存满了，没有记上。':'没存上，检查一下网络再试。');return false});
   return queue;
 }
-function toast(text,inv){undoW=inv;$('tmsg').textContent=text;$('undo').hidden=!inv;$('toast').hidden=false;clearTimeout(tTimer);tTimer=setTimeout(()=>{$('toast').hidden=true},12000)}
+function toast(text,inv){undoW=inv;$('tmsg').textContent=text;$('undo').hidden=!inv;$('toast').hidden=false;clearTimeout(tTimer);tTimer=setTimeout(()=>{$('toast').hidden=true},/删掉|不再列/.test(text)?30000:12000)}
 $('undo').onclick=()=>{const w=undoW;undoW=null;if(w)commit(w,'已撤销',false)};
 
 // ---------- 听懂口语 ----------
 function toWrites(ops){
-  const ws=[],done=[],cur=new Map(all().map(t=>[t.id,t])),okAcc=id=>accs.has(id)?id:'';
+  const ws=[],done=[],says=[],cur=new Map(all().map(t=>[t.id,t])),okAcc=id=>accs.has(id)?id:'';
   let n=0;
   for(const o of Array.isArray(ops)?ops.slice(0,40):[]){
     if(!o||typeof o!=='object')continue;
+    if(o.op==='query'){says.push(answer(o));continue}
+    if(o.op==='delAccount'){const a=accs.get(o.id);if(!a)continue;const b=(a.base||0)+flow(o.id,all());ws.push({t:'acc',id:o.id,v:null});done.push(`删掉账户 ${a.name}（${debt(a.kind)?'待还':'余额'} ${yuan(debt(a.kind)?-b:b)}）`);continue}
+    if(o.op==='delBill'){const b=bills.get(o.id);if(!b)continue;ws.push({t:'bill',id:o.id,v:null});done.push(`以后不再列 ${b.name}`);continue}
+    if(o.op==='paid'){const b=bills.get(o.id),m=today().slice(0,7);if(!b)continue;ws.push({t:'bill',id:o.id,v:{...b,skip:{...b.skip,[m]:true}}});done.push(`${b.name} 这个月标成已付，没扣余额`);continue}
+    if(o.op==='account'&&accs.has(o.id)&&o.balance==null&&('newName' in o||'use' in o||'res' in o)){
+      const a=accs.get(o.id),v={...a},d=[];
+      if(o.newName){v.name=String(o.newName).trim().slice(0,20);d.push(`${a.name} 改名叫 ${v.name}`)}
+      if(typeof o.use==='string'){v.use=o.use.trim().slice(0,40);d.push(`${v.name} 平时用来 ${v.use||'（清空）'}`)}
+      if(typeof o.res==='boolean'&&!debt(a.kind)){v.res=o.res;d.push(o.res?`${v.name} 设成备用钱`:`${v.name} 不再算备用钱`)}
+      if(o.day>=1&&o.day<=31&&a.kind==='c'){v.day=Math.round(o.day);d.push(`${v.name} ${dayText(v.day)}还`)}
+      if(d.length&&v.name&&!/\d{9,}/.test(v.name)){ws.push({t:'acc',id:o.id,v});done.push(...d)}
+      continue;
+    }
     if(o.op==='account'){
       const id=okAcc(o.id)||uid('a'),old=accs.get(id),f=flow(id,all()),b=o.balance==null&&old?(debt(old.kind)?-1:1)*((old.base||0)+f):cents(o.balance),day=Math.round(+(o.day??old?.day)||0),kind=old?.kind||(KIND[o.kind]?o.kind:'d'),name=old?.name||String(o.name||'').slice(0,20);
       if(isNaN(b)||!name)continue;
       ws.push({t:'acc',id,v:{name,kind,use:old?.use||'',res:!!old?.res,day:kind==='c'&&day>=1&&day<=31?day:0,base:(debt(kind)?-b:b)-f,ts:old?.ts||Date.now()+n++}});done.push(o.balance==null?`${name} ${dayText(day)}还`:`${name}${debt(kind)?'待还':'余额'} ${yuan(b)}`);
     }else if(o.op==='bill'){
-      const old=bills.get(o.id),a='amount'in o?cents(o.amount):old?.a,name=String(o.name||old?.name||'').slice(0,20),day=Math.round(+(o.day??old?.day)||0);
+      const old=bills.get(o.id),a='amount'in o?cents(o.amount):old?.a,name=String(o.newName||o.name||old?.name||'').trim().slice(0,20),day=Math.round(+(o.day??old?.day)||0);
       if(!(a>0)||!name)continue;
       const same=old?o.id:billList().find(b=>b.name===name)?.id,pre=old||bills.get(same);
       ws.push({t:'bill',id:same||uid('b'),v:{name,a,day:day>=1&&day<=31?day:pre?.day||0,acc:okAcc(o.acc)||pre?.acc||'',cat:EXP.includes(o.cat)?o.cat:pre?.cat||'分期还款',skip:pre?.skip||{},from:pre?.from||today().slice(0,7),ts:pre?.ts||Date.now()+n++}});done.push(`每月${name} ${yuan(a)}`);
@@ -580,11 +708,31 @@ function toWrites(ops){
       if(!(a>0))continue;
       const cs=k==='i'?INC:EXP,c=k==='t'?'转账':cs.includes(o.cat)?o.cat:cs.includes(old?.c)?old.c:k==='i'?'其他收入':'其他';
       const v={k,a,c,n:String(o.note??old?.n??'').slice(0,60),d:goodDate(o.date)?o.date:old?.d||today(),acc:'acc'in o?okAcc(o.acc):old?.acc||'',to:k==='t'?('to'in o?okAcc(o.to):old?.to||''):'',ts:old?.ts||Date.now()+n++};if(old?.b)v.b=old.b;if(old?.f)v.f=old.f;
-      ws.push(...txWrites(old,v));done.push(`${v.n||v.c} ${yuan(a)}`);
+      ws.push(...txWrites(old,v));done.push(old?`改成 ${v.n||v.c} ${yuan(a)}（${[v.c,accs.get(v.acc)?.name].filter(Boolean).join('，')}）`:`${v.n||v.c} ${yuan(a)}`);
     }
   }
-  return {ws,done};
+  return {ws,done,says};
 }
+// 查账：数字都由这里算
+function answer(q){
+  const txs=all(),list=accList(),bal=id=>(accs.get(id)?.base||0)+flow(id,txs);
+  if(q.what==='balance'){
+    const a=accs.get(q.acc);if(a){const b=bal(q.acc);return debt(a.kind)?`${a.name} 待还 ${yuan(-b)}。`:`${a.name} 还有 ${yuan(b)}。`}
+    const t=f=>list.filter(f).reduce((s,a)=>s+bal(a.id),0),r=t(a=>!debt(a.kind)&&a.res);
+    return `手头的钱 ${yuan(t(a=>!debt(a.kind)&&!a.res))}${r?`，备用钱 ${yuan(r)}`:''}。`}
+  if(q.what==='due'){const w=dueList(today().slice(0,7)).filter(x=>!x.ok);return w.length?`还有 ${w.length} 笔，共 ${yuan(w.reduce((s,x)=>s+x.v,0))}：${w.map(x=>`${x.day?(x.day>=31?'月底':x.day+' 日'):''} ${x.name} ${yuan(x.v)}`.trim()).join('，')}。`:'这个月都付了。'}
+  const m=today().slice(0,7),from=goodDay(q.from)?q.from:m+'-01',to=goodDay(q.to)?q.to:m+'-31';
+  const when=from===to?`${+from.slice(5,7)} 月 ${+from.slice(8)} 日`:from.slice(8)==='01'&&+to.slice(8)>=28&&from.slice(0,7)===to.slice(0,7)?`${+from.slice(5,7)} 月`:`${+from.slice(5,7)}/${+from.slice(8)} 到 ${+to.slice(5,7)}/${+to.slice(8)}`;
+  const inR=txs.filter(t=>t.d>=from&&t.d<=to),sum=a=>a.reduce((s,t)=>s+t.a,0);
+  if(q.what==='income'){const a=inR.filter(t=>t.k==='i');return a.length?`${when}收入 ${yuan(sum(a))}，${a.length} 笔。`:`${when}还没有收入。`}
+  const cat=EXP.includes(q.cat)?q.cat:'',word=String(q.word||'').slice(0,20),acc=accs.has(q.acc)?q.acc:'';
+  const a=inR.filter(t=>t.k==='e'&&(!cat||t.c===cat)&&(!word||(t.n||'').includes(word))&&(!acc||t.acc===acc)),d=a.filter(t=>!FIX.includes(t.c));
+  const who=[acc&&accs.get(acc).name,cat,word&&`“${word}”`].filter(Boolean).join(' ');
+  if(!a.length)return `${when}${who}还没有花销。`;
+  if(who)return `${when}${who} 花了 ${yuan(sum(a))}，${a.length} 笔。`;
+  return `${when}日常花了 ${yuan(sum(d))}，${d.length} 笔${a.length>d.length?`；固定和还款 ${yuan(sum(a)-sum(d))}`:''}。`;
+}
+const goodDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d);
 function txWrites(old,v){
   const m=v.d.slice(0,7),id=old?.id||uid('t'),w=[];
   if(old&&old.m!==m)w.push({t:'tx',m:old.m,id,v:null});
@@ -598,12 +746,12 @@ async function send(){
   busy=true;$('go').textContent='正在记…';say('');render();
   try{
     const r=localParse(text,{accounts:accList(),bills:billList(),recent:all().sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,10),all:all().sort((a,b)=>(b.ts||0)-(a.ts||0)),today:today(),EXP,INC});
-    const {ws,done}=toWrites(r?.ops),ask=typeof r?.ask==='string'?r.ask.slice(0,200):'';
+    const {ws,done,says}=toWrites(r?.ops),ask=[...says,typeof r?.ask==='string'?r.ask.slice(0,200):''].filter(Boolean).join(' ');
     if(ws.length){
       if(await commit(ws,'记好了：'+(done.length>3?done.slice(0,2).join('，')+` 等 ${done.length} 项`:done.join('，')))){
         if($('say').value.trim()===text)$('say').value='';say(ask);
       }
-    }else say(ask||'没听出金额，换个说法，或点“手动记”。');
+    }else if(says.length){if($('say').value.trim()===text)$('say').value='';say(ask)}else say(ask||'没听出金额，换个说法，或点“手动记”。');
   }catch(e){say(WHY[e?.code]||'没听懂这句，再试一次，或点“手动记”。')}
   busy=false;$('go').textContent='记上';render();
 }
@@ -742,11 +890,13 @@ $('csv').onclick=async()=>{
 };
 
 // ---------- 备份 ----------
-const bkText=()=>{let d='';try{d=localStorage.getItem('jizhang-bk')||''}catch{}$('bkt').textContent=(d?'上次备份：'+d+'。':'还没有备份过。')+'账本只在这台设备里，删掉图标或换手机前一定先备份。'};
+// 和看板同步只有接了看板的人用得上：同步过才显示，第一次用在网址后面加 #sync
+const showSync=()=>{$('sybox').hidden=!(window.claude.pending()||location.hash==='#sync')};addEventListener('hashchange',showSync);
+const bkText=()=>{showSync();let d='';try{d=localStorage.getItem('jizhang-bk')||''}catch{}$('bkt').textContent=(d?'上次备份：'+d+'。':'还没有备份过。')+'账本只在这台设备里，删掉图标或换手机前一定先备份。'};
 $('save').onclick=async()=>{try{await downloads.save({filename:'记账备份_'+today()+'.json',data:window.claude.dump()});try{localStorage.setItem('jizhang-bk',today())}catch{}bkText()}catch{}};
 let armed=false;
 $('load').onclick=()=>{if(all().length+accs.size&&!armed){armed=true;$('load').textContent='会覆盖现在的账本，再点一次';setTimeout(()=>{armed=false;$('load').textContent='恢复备份'},6000);return}$('file').click()};
-$('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;try{window.claude.restore(await f.text());toast('账本恢复好了',null);say('')}catch{toast('这个文件不是记账备份，账本没动',null)}};
+$('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f)return;try{window.claude.restore(await f.text());toast('账本恢复好了',null);say('');showSync()}catch{toast('这个文件不是记账备份，账本没动',null)}};
 bkText();
 
 // ---------- 语音 ----------
