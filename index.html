@@ -44,15 +44,18 @@ h2{font-size:20px;line-height:1.3;margin:0}
 .say div{display:flex;gap:8px}
 .say #go{margin-left:auto;background:var(--red);border-color:var(--red);color:#fff;font-weight:600;padding:0 24px}
 #msg{margin:12px 0 0;min-height:25px}
+.talk{display:block;width:100%;min-height:64px;margin:0 0 12px;border:0;border-radius:32px;background:#fff;color:#b32813;font-size:20px;font-weight:600}
+.talk.on{background:#3a0d06;color:#fff;animation:hear 1.2s ease-in-out infinite}@keyframes hear{50%{box-shadow:0 0 0 8px #ffffff40}}
 </style>
 <header class="top"><div class="wrap">
   <div class="mon"><button id="prev" aria-label="上个月">‹</button><h1 id="mon"></h1><button id="next" aria-label="下个月">›</button></div>
   <div>日常花销</div>
   <div class="big num" id="daily">0</div>
   <div class="sub" id="sub"></div>
+  <button type="button" id="mic" class="talk" aria-live="polite" hidden>点一下，直接说</button>
   <form class="say" id="form">
     <textarea id="say" aria-label="说一句花销" placeholder="比如：广发卡刷了 86 买猫粮，中午吃面 25 微信付的"></textarea>
-    <div><button type="button" id="mic" hidden>说话</button><button type="button" id="hand">手动记</button><button id="go" disabled>记上</button></div>
+    <div><button type="button" id="hand">手动记</button><button id="go" disabled>记上</button></div>
   </form>
   <p id="msg" role="status">正在打开账本…</p>
 </div></header>
@@ -111,7 +114,7 @@ dialog .chk{display:flex;align-items:center;gap:10px;min-height:44px;color:var(-
     <div id="list"></div>
     <div class="cats"><h2>备份</h2><p class="hint" id="bkt"></p>
       <div class="act" style="margin-top:10px"><button id="save">备份账本</button><button id="load">恢复备份</button><input type="file" id="file" accept=".json,application/json" hidden></div></div>
-    <p class="hint" id="ver">版本 11</p>
+    <p class="hint" id="ver">版本 12</p>
     <div class="cats" id="sybox" hidden><h2 id="syh">和 Duet 看板同步</h2><p class="hint" id="syt">平时不用管。连上网后：① 这里点“复制给看板”，到 Claude 的看板里粘贴；② 看板里点“复制给手机版”，回到这里粘贴。</p>
       <div class="act" style="margin-top:10px"><button id="syout">复制给看板</button><button id="syin">粘贴看板的账本</button></div></div>
   </section>
@@ -762,7 +765,6 @@ const WHY={};
 async function send(){
   const text=$('say').value.trim();
   if(!text||busy||!isReady()||!sample)return;
-  if(dict)dict.stop().catch(()=>{});
   busy=true;$('go').textContent='正在记…';say('');render();
   try{
     const r=localParse(text,{accounts:accList(),bills:billList(),recent:all().sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,10),all:all().sort((a,b)=>(b.ts||0)-(a.ts||0)),today:today(),EXP,INC});
@@ -971,13 +973,41 @@ $('file').onchange=async()=>{const f=$('file').files[0];$('file').value='';if(!f
 bkText();
 
 // ---------- 语音 ----------
+// 点一下开始听，停顿一会儿自动记上；再点一下马上记
 function setupMic(){
-  $('mic').hidden=false;let on=false,head='';
-  $('mic').onclick=()=>{if(on){dict.stop().catch(()=>{});return}
-    head=$('say').value;dict.start().catch(e=>{if(e?.code==='not_granted')$('mic').hidden=true;say('麦克风没打开，可以直接打字。')})};
-  dict.onPartial(({text})=>{$('say').value=head+text});
-  dict.onFinal(({text})=>{head+=text;$('say').value=head});
-  dict.onState(({state})=>{on=state==='listening';$('mic').textContent=on?'说完了':'说话'});
+  const SR=window.claude?.pending&&(window.SpeechRecognition||window.webkitSpeechRecognition);
+  if(!dict&&!SR)return;
+  const mic=$('mic');let on=false,heard='',rec=null,quiet,guard,drop=false;
+  mic.hidden=false;
+  const show=()=>{mic.classList.toggle('on',on);mic.textContent=on?'正在听…说完停一下就记上':'点一下，直接说'};
+  const gotText=t=>{heard=t;$('say').value=t;clearTimeout(guard);clearTimeout(quiet);if(t.trim())quiet=setTimeout(finish,1800)};
+  const end=()=>{if(!on)return;on=false;clearTimeout(quiet);clearTimeout(guard);show();const t=heard.trim();heard='';
+    if(t&&!drop){$('say').value=t;send()}else if(!drop)say('没听到声音。再点一下，或用键盘上的话筒。')};
+  const finish=()=>{clearTimeout(quiet);if(dict)dict.stop().catch(()=>{}).then(end);else{try{rec.stop()}catch{}setTimeout(end,900)}};
+  const fail=(t,hide)=>{drop=true;end();drop=false;say(t);if(hide)mic.hidden=true};
+  const why=c=>c==='not-allowed'||c==='not_granted'?['没有允许用麦克风。可以用键盘上的话筒说。',false]:c==='service-not-allowed'||c==='language-not-supported'?['这台手机的网页不支持直接说，用键盘上的话筒吧。',true]:c==='network'?['语音识别连不上网，用键盘上的话筒吧。',false]:['没听清，再点一下试试。',false];
+  let settled='';
+  if(dict){
+    dict.onPartial(({text})=>{if(on)gotText(settled+text)});
+    dict.onFinal(({text})=>{if(on){settled+=text;gotText(settled)}});
+    dict.onState(({state})=>{if(state==='idle')end()});
+  }
+  mic.onclick=()=>{
+    if(on)return finish();
+    if(!isReady()||busy||document.querySelector('dialog[open]'))return;
+    on=true;heard=settled='';drop=false;$('say').value='';$('say').blur();say('');show();
+    guard=setTimeout(()=>{if(on&&!heard)finish()},9000);
+    if(dict)return dict.start().catch(e=>fail(...why(e?.code)));
+    try{
+      rec=new SR;rec.lang='zh-CN';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=1;
+      const me=rec;
+      rec.onresult=e=>{if(me===rec&&on)gotText([...e.results].map(x=>x[0].transcript).join(''))};
+      rec.onerror=e=>{if(me!==rec||!on||e.error==='aborted')return;if(e.error==='no-speech')return end();if(heard.trim())return end();fail(...why(e.error))};
+      rec.onend=()=>{if(me===rec)end()};
+      rec.start();
+    }catch{fail('这台手机的网页不支持直接说，用键盘上的话筒吧。',true)}
+  };
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&on){try{rec?.abort()}catch{}drop=true;end();drop=false}});
 }
 
 // ---------- 启动 ----------
@@ -985,7 +1015,7 @@ async function boot(st){
   if(st?.view)view=st.view;if(st?.say)$('say').value=st.say;
   render();
   const use=n=>window.claude?.use?window.claude.use(n).catch(()=>null):null;
-  use('dictation')?.then(d=>{if(d){dict=d;setupMic()}});
+  Promise.resolve(use('dictation')).then(d=>{dict=d||undefined;setupMic()});
   use('downloads')?.then(d=>{downloads=d;render()});
   const sp=use('sample');
   const [d,u]=await Promise.all([use('db'),use('user')]);db=d;
