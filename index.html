@@ -429,11 +429,13 @@ window.claude=(()=>{
       const now=short(),base=getBase(),next=structuredClone(docs);
       // 两边都改过同一条时，用后改的那个
       const age=x=>x?.u||x?.ts||0,lose=(v,d,b)=>d&&norm(d)!==norm(b)&&(!v||age(d)>age(v));
+      // 看板那边删掉的，手机上更早的记录不再留着
+      const G=Object.assign({},...Object.entries(docs).filter(([k])=>k.startsWith('months/')).map(([,v])=>v.del||{})),dead=(k,v)=>v&&k in G&&G[k]>=age(v);
       if(base){const ch=diff(now,base);
-        for(const t of ['accounts','bills'])for(const [i,v] of Object.entries(ch[t])){const k=t+'/'+i;if(lose(v,docs[k],base[k]))continue;if(v)next[k]=v;else delete next[k]}
-        for(const [mo,o] of Object.entries(ch.months)){const k='months/'+mo;next[k]??={items:{}};for(const [i,v] of Object.entries(o)){if(lose(v,docs[k]?.items[i],base[k]?.items?.[i]))continue;if(v)next[k].items[i]=v;else delete next[k].items[i]}}
+        for(const t of ['accounts','bills'])for(const [i,v] of Object.entries(ch[t])){const k=t+'/'+i;if(lose(v,docs[k],base[k])||!docs[k]&&dead(k,v))continue;if(v)next[k]=v;else delete next[k]}
+        for(const [mo,o] of Object.entries(ch.months)){const k='months/'+mo;next[k]??={items:{}};for(const [i,v] of Object.entries(o)){if(lose(v,docs[k]?.items[i],base[k]?.items?.[i])||!docs[k]?.items[i]&&dead(i,v))continue;if(v)next[k].items[i]=v;else delete next[k].items[i]}}
       }else for(const [k,v] of Object.entries(now)){ // 第一次同步：手机上多出来的留着
-        if(k.startsWith('months/')){next[k]??={items:{}};for(const [i,x] of Object.entries(v.items||{}))if(x&&!next[k].items[i])next[k].items[i]=x}
+        if(k.startsWith('months/')){next[k]??={items:{}};for(const [i,x] of Object.entries(v.items||{}))if(x&&!next[k].items[i]&&!dead(i,x))next[k].items[i]=x}
       }
       const old=m;m=Object.fromEntries(Object.entries(next).map(([k,v])=>[P+k,v]));try{write()}catch(e){m=old;throw e}
       setBase(docs);fire();return size(diff(next,docs));
@@ -464,7 +466,7 @@ const cents=v=>{const s=String(v??'').replace(/[,，\s元¥]/g,'');return /^-?\d
 const uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const goodDate=d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&!isNaN(Date.parse(d));
 
-let db,sample,dict,downloads,base='',accs=new Map,months=new Map,bills=new Map,ready={a:false,m:false,b:false},view=today().slice(0,7),busy=false,undoW=null,tTimer,edTx=null,edAcc=null,edBill=null,queue=Promise.resolve();
+let db,sample,dict,downloads,base='',accs=new Map,months=new Map,bills=new Map,gone={},dels={},ready={a:false,m:false,b:false},view=today().slice(0,7),busy=false,undoW=null,tTimer,edTx=null,edAcc=null,edBill=null,queue=Promise.resolve();
 
 const all=()=>[...months].flatMap(([m,it])=>Object.entries(it).filter(([,t])=>t&&t.d).map(([id,t])=>({...t,id,m})));
 const accList=()=>[...accs].map(([id,a])=>({...a,id})).sort((x,y)=>(x.ts||0)-(y.ts||0));
@@ -534,13 +536,15 @@ async function writeAll(ws){
   ws=ws.map(w=>w.v?{...w,v:{...w.v,u:w.u||Date.now()}}:w);
   const mm={};
   for(const w of ws)if(w.t!=='tx'){const r=db.doc(base+(w.t==='bill'?'bills/':'accounts/')+w.id);await(w.v?r.set(w.v):r.delete())}
-    else (mm[w.m]??={})[w.id]=w.v;
-  for(const [m,items] of Object.entries(mm)){
+    else ((mm[w.m]??={items:{}}).items)[w.id]=w.v;
+  // 删除也留个时间，同步时才能告诉另一边“这是删掉的”
+  for(const w of ws)if(!w.v){const m=w.t==='tx'?w.m:today().slice(0,7);((mm[m]??={items:{}}).del??={})[w.t==='tx'?w.id:(w.t==='bill'?'bills/':'accounts/')+w.id]=Date.now()}
+  for(const [m,part] of Object.entries(mm)){
     const r=db.doc(base+'months/'+m);
-    try{await r.update({items})}
+    try{await r.update(part)}
     catch(e){if(e.code!=='invalid_argument')throw e;
       const s=await r.get();if(s.exists||s.metadata.fromCache)throw e;
-      await r.set({items})}
+      await r.set(part)}
   }
 }
 function commit(ws,text,canUndo=true){
@@ -617,7 +621,7 @@ const live=o=>Object.fromEntries(Object.entries(o).filter(([,v])=>v));
 function syncText(){
   if(phone){const ch=window.claude.pending();if(!ch)return {msg:'先从看板“复制给手机版”，粘贴一次，以后就能同步了'};
     return Object.values(ch).some(o=>Object.keys(o).length)?{text:JSON.stringify({app:'说一句记账',sync:1,from:'phone',ch})}:{msg:'手机上没有要同步的新记录'}}
-  const docs={};for(const [i,v] of accs)docs['accounts/'+i]=v;for(const [i,v] of bills)docs['bills/'+i]=v;for(const [m,o] of months)docs['months/'+m]={items:live(o)};
+  const docs={};for(const [i,v] of accs)docs['accounts/'+i]=v;for(const [i,v] of bills)docs['bills/'+i]=v;for(const [m,o] of months){const del={...dels[m]};for(const i in o)if(!o[i]&&!del[i])del[i]=Date.now();docs['months/'+m]={items:live(o),del}}
   return {text:JSON.stringify({app:'说一句记账',sync:1,from:'main',docs})};
 }
 function openSync(mode,text=''){
@@ -640,13 +644,14 @@ $('fsy').onsubmit=async e=>{e.preventDefault();
       const n=window.claude.pull(j.docs);$('dsy').close();return toast(n?`更新好了，手机上还有 ${n} 处改动没给看板`:'更新好了，两边一样了',null);
     }
     const ws=[];let skip=0;
-    const add=(t,id,v,cur,m)=>{if(!okId(id)||v&&!okRow[t](v))throw 0;if(same(v,cur))return;if(v&&cur&&age(cur)>age(v)){skip++;return}ws.push({t,id,v:v||null,u:v?.u,...(m&&{m})})};
+    const add=(t,id,v,cur,m)=>{if(!okId(id)||v&&!okRow[t](v))throw 0;if(same(v,cur))return;if(v&&cur&&age(cur)>age(v)){skip++;return}
+      const gk=t==='tx'?id:(t==='bill'?'bills/':'accounts/')+id,dead=gone[gk]??(t==='tx'&&months.get(m)?.[id]===null?Infinity:0);if(v&&!cur&&dead>=age(v)){skip++;return}ws.push({t,id,v:v||null,u:v?.u,...(m&&{m})})};
     for(const [i,v] of Object.entries(j.ch.accounts||{}))add('acc',i,v,accs.get(i));
     for(const [i,v] of Object.entries(j.ch.bills||{}))add('bill',i,v,bills.get(i));
     for(const [m,o] of Object.entries(j.ch.months||{})){if(!okMon(m))throw 0;for(const [i,v] of Object.entries(o))add('tx',i,v,months.get(m)?.[i],m)}
     $('dsy').close();
-    if(!ws.length)return toast('两边已经一样了',null);
-    if(await commit(ws,`同步了 ${ws.length} 处改动`+(skip?`，${skip} 处这边更新，保留这边的`:'')))say('再点“复制给手机版”，到手机上粘贴，两边就完全一样了。');
+    if(!ws.length)return toast(skip?'没有新内容，以看板这边为准。再复制给手机版就一样了':'两边已经一样了',null);
+    if(await commit(ws,`同步了 ${ws.length} 处改动`+(skip?`，${skip} 处以这边为准`:'')))say('再点“复制给手机版”，到手机上粘贴，两边就完全一样了。');
   }catch{$('sye').textContent='内容有问题，账本没动。回去重新复制一次。'}
 };
 
@@ -772,7 +777,7 @@ async function boot(st){
     if(st?.tx)openTx(st.tx.id,st.tx.v);else if(st?.ac)openAcc(st.ac.id,st.ac.v);else if(st?.bl)openBill(st.bl.id,st.bl.v)}};
   const bad=()=>{clearTimeout(slow);ready.a=ready.m=ready.b=false;say('和账本断开了，重新打开页面再记。');render()};
   db.collection(base+'accounts').onSnapshot(s=>{accs=new Map(s.docs.map(x=>[x.id,x.data()]));if(!s.metadata.fromCache)ready.a=true;got()},bad);
-  db.collection(base+'months').onSnapshot(s=>{months=new Map(s.docs.map(x=>[x.id,x.data().items||{}]));if(!s.metadata.fromCache)ready.m=true;got()},bad);
+  db.collection(base+'months').onSnapshot(s=>{months=new Map(s.docs.map(x=>[x.id,x.data().items||{}]));dels=Object.fromEntries(s.docs.map(x=>[x.id,x.data().del||{}]));gone=Object.assign({},...Object.values(dels));if(!s.metadata.fromCache)ready.m=true;got()},bad);
   db.collection(base+'bills').onSnapshot(s=>{bills=new Map(s.docs.map(x=>[x.id,x.data()]));if(!s.metadata.fromCache)ready.b=true;got()},bad);
   sample=await sp;render();
 }
