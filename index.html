@@ -89,6 +89,7 @@ main{display:grid;gap:36px;padding-block:28px 110px}
 dialog{border:0;border-radius:12px;background:var(--bg);color:var(--ink);width:min(440px,calc(100vw - 24px));padding:20px;max-height:92dvh;overflow:auto}
 dialog::backdrop{background:#0009}
 dialog label{display:block;margin-top:12px;font-size:14px;color:var(--soft)}
+dialog textarea{display:block;width:100%;border:1px solid var(--line);border-radius:6px;background:var(--field);color:var(--ink);padding:10px;margin-top:4px;font-size:16px}
 dialog input,dialog select{display:block;width:100%;min-height:46px;border:1px solid var(--line);border-radius:6px;background:var(--field);padding:0 12px;margin-top:4px;color:var(--ink);font-size:16px}
 .act{display:flex;gap:8px;margin-top:20px}.act .ok{margin-left:auto;background:var(--red);border-color:var(--red);color:#fff}
 .err{color:var(--hot);margin:10px 0 0}
@@ -100,6 +101,8 @@ dialog .chk{display:flex;align-items:center;gap:10px;min-height:44px;color:var(-
     <div id="list"></div>
     <div class="cats"><h2>备份</h2><p class="hint" id="bkt"></p>
       <div class="act" style="margin-top:10px"><button id="save">备份账本</button><button id="load">恢复备份</button><input type="file" id="file" accept=".json,application/json" hidden></div></div>
+    <div class="cats"><h2 id="syh">和 Duet 看板同步</h2><p class="hint" id="syt">平时不用管。连上网后：① 这里点“复制给看板”，到 Claude 的看板里粘贴；② 看板里点“复制给手机版”，回到这里粘贴。</p>
+      <div class="act" style="margin-top:10px"><button id="syout">复制给看板</button><button id="syin">粘贴看板的账本</button></div></div>
   </section>
 </main>
 <div class="toast" id="toast" hidden><span id="tmsg"></span><button id="undo">撤销</button></div>
@@ -129,6 +132,12 @@ dialog .chk{display:flex;align-items:center;gap:10px;min-height:44px;color:var(-
   <div class="act"><button type="button" id="adel">删除</button><button type="button" data-close>取消</button><button class="ok">保存</button></div>
 </form></dialog>
 
+<dialog id="dsy" aria-labelledby="tsy"><form id="fsy" novalidate>
+  <h2 id="tsy"></h2>
+  <label><span id="lsy"></span><textarea id="sytext" rows="6" autocomplete="off" spellcheck="false"></textarea></label>
+  <p class="err" id="sye"></p>
+  <div class="act"><button type="button" data-close>取消</button><button class="ok" id="syok">同步</button></div>
+</form></dialog>
 <dialog id="dbl" aria-labelledby="tbl"><form id="fbl" novalidate>
   <h2 id="tbl">每月要付</h2>
   <div class="quick" id="bquick"></div>
@@ -384,7 +393,7 @@ function localParse(raw,ctx){
 
 // 账本只存在这台设备里
 window.claude=(()=>{
-  const KEY='jizhang-v1',subs=[];let m={};
+  const KEY='jizhang-v1',BASE='jizhang-base',P='data/users/me/lists/',subs=[];let m={};
   const read=()=>{try{m=JSON.parse(localStorage.getItem(KEY)||'{}')}catch{m={}}};read();
   const write=()=>{try{localStorage.setItem(KEY,JSON.stringify(m))}catch{read();throw{code:'quota_exceeded'}}};
   const snap=p=>({docs:Object.keys(m).filter(k=>k.startsWith(p+'/')).sort().map(k=>({id:k.slice(p.length+1),exists:true,data:()=>m[k]})),metadata:{fromCache:false}});
@@ -401,11 +410,38 @@ window.claude=(()=>{
     const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
   }
   const caps={db,user:{id:async()=>'me'},sample:()=>{},downloads:{save}};
+  // 上次和看板对齐时的样子，用来算出手机上新改了什么
+  const short=()=>Object.fromEntries(Object.entries(m).map(([k,v])=>[k.replace(P,''),v]));
+  const getBase=()=>{try{return JSON.parse(localStorage.getItem(BASE)||'null')}catch{return null}};
+  const setBase=d=>{try{d?localStorage.setItem(BASE,JSON.stringify(d)):localStorage.removeItem(BASE)}catch{}};
+  const norm=x=>x?JSON.stringify(Object.entries(x).filter(([k])=>k!=='u').sort()):'';
+  function diff(now,base){
+    const ch={accounts:{},bills:{},months:{}};
+    for(const k of new Set([...Object.keys(now),...Object.keys(base)])){const [t,i]=k.split('/');
+      if(t==='months'){const a=now[k]?.items||{},b=base[k]?.items||{};for(const x of new Set([...Object.keys(a),...Object.keys(b)]))if(norm(a[x])!==norm(b[x]))(ch.months[i]??={})[x]=a[x]||null}
+      else if(norm(now[k])!==norm(base[k]))ch[t][i]=now[k]||null}
+    return ch;
+  }
+  const size=ch=>Object.keys(ch.accounts).length+Object.keys(ch.bills).length+Object.values(ch.months).reduce((s,o)=>s+Object.keys(o).length,0);
   return {use:async n=>caps[n]||null,
-    dump:()=>JSON.stringify({app:'说一句记账',v:1,docs:Object.fromEntries(Object.entries(m).map(([k,v])=>[k.replace('data/users/me/lists/',''),v]))}),
+    pending:()=>{const b=getBase();return b?diff(short(),b):null},
+    pull:docs=>{
+      const now=short(),base=getBase(),next=structuredClone(docs);
+      // 两边都改过同一条时，用后改的那个
+      const age=x=>x?.u||x?.ts||0,lose=(v,d,b)=>d&&norm(d)!==norm(b)&&(!v||age(d)>age(v));
+      if(base){const ch=diff(now,base);
+        for(const t of ['accounts','bills'])for(const [i,v] of Object.entries(ch[t])){const k=t+'/'+i;if(lose(v,docs[k],base[k]))continue;if(v)next[k]=v;else delete next[k]}
+        for(const [mo,o] of Object.entries(ch.months)){const k='months/'+mo;next[k]??={items:{}};for(const [i,v] of Object.entries(o)){if(lose(v,docs[k]?.items[i],base[k]?.items?.[i]))continue;if(v)next[k].items[i]=v;else delete next[k].items[i]}}
+      }else for(const [k,v] of Object.entries(now)){ // 第一次同步：手机上多出来的留着
+        if(k.startsWith('months/')){next[k]??={items:{}};for(const [i,x] of Object.entries(v.items||{}))if(x&&!next[k].items[i])next[k].items[i]=x}
+      }
+      const old=m;m=Object.fromEntries(Object.entries(next).map(([k,v])=>[P+k,v]));try{write()}catch(e){m=old;throw e}
+      setBase(docs);fire();return size(diff(next,docs));
+    },
+    dump:()=>JSON.stringify({app:'说一句记账',v:1,docs:short(),base:getBase()}),
     restore:t=>{const j=JSON.parse(t);if(j?.v!==1||!j.docs||typeof j.docs!=='object')throw 0;
       const n={};for(const [k,v] of Object.entries(j.docs)){if(!/^(accounts|bills|months)\/[\w-]+$/.test(k)||!v||typeof v!=='object')throw 0;n['data/users/me/lists/'+k]=v}
-      const old=m;m=n;try{write()}catch(e){m=old;throw e}fire()}};
+      const old=m;m=n;try{write()}catch(e){m=old;throw e}setBase('base' in j?j.base:j.docs);fire()}};
 })();
 navigator.storage?.persist?.().catch(()=>{});
 if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js').catch(()=>{});
@@ -495,6 +531,7 @@ function render(){
 // 写入单位：{t:'tx',m,id,v} 或 {t:'acc',id,v}，v 为 null 表示删除
 function inverse(ws){return ws.map(w=>({...w,v:w.t==='tx'?(months.get(w.m)?.[w.id]??null):((w.t==='bill'?bills:accs).get(w.id)??null)})).reverse()}
 async function writeAll(ws){
+  ws=ws.map(w=>w.v?{...w,v:{...w.v,u:w.u||Date.now()}}:w);
   const mm={};
   for(const w of ws)if(w.t!=='tx'){const r=db.doc(base+(w.t==='bill'?'bills/':'accounts/')+w.id);await(w.v?r.set(w.v):r.delete())}
     else (mm[w.m]??={})[w.id]=w.v;
@@ -568,6 +605,50 @@ async function send(){
 }
 $('form').onsubmit=e=>{e.preventDefault();send()};
 $('say').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();send()}};
+
+// ---------- 两边同步 ----------
+const phone=!!window.claude?.pending;
+const okId=i=>/^[\w-]{2,60}$/.test(i),okMon=m=>/^\d{4}-\d{2}$/.test(m);
+const okRow={acc:v=>typeof v.name==='string'&&KIND[v.kind]&&Number.isInteger(v.base),bill:v=>typeof v.name==='string'&&Number.isInteger(v.a)&&v.a>0,
+  tx:v=>'eit'.includes(v.k)&&v.k&&Number.isInteger(v.a)&&v.a>0&&goodDate(v.d)};
+const same=(a,b)=>{const f=x=>x?JSON.stringify(Object.entries(x).filter(([k])=>k!=='u').sort()):'';return f(a)===f(b)};
+const age=x=>x?.u||x?.ts||0;
+const live=o=>Object.fromEntries(Object.entries(o).filter(([,v])=>v));
+function syncText(){
+  if(phone){const ch=window.claude.pending();if(!ch)return {msg:'先从看板“复制给手机版”，粘贴一次，以后就能同步了'};
+    return Object.values(ch).some(o=>Object.keys(o).length)?{text:JSON.stringify({app:'说一句记账',sync:1,from:'phone',ch})}:{msg:'手机上没有要同步的新记录'}}
+  const docs={};for(const [i,v] of accs)docs['accounts/'+i]=v;for(const [i,v] of bills)docs['bills/'+i]=v;for(const [m,o] of months)docs['months/'+m]={items:live(o)};
+  return {text:JSON.stringify({app:'说一句记账',sync:1,from:'main',docs})};
+}
+function openSync(mode,text=''){
+  const out=mode==='out';$('tsy').textContent=out?'复制下面这段':phone?'粘贴看板的账本':'粘贴手机版的记录';
+  $('lsy').textContent=out?'没能自动复制。长按全选，再复制。':'长按下面的框，选“粘贴”。';
+  $('sytext').value=text;$('sytext').readOnly=out;$('syok').hidden=out;$('sye').textContent='';$('dsy').showModal();if(out)$('sytext').select();
+}
+$('syout').onclick=async()=>{if(!isReady())return;const {text,msg}=syncText();if(msg)return toast(msg,null);
+  try{await navigator.clipboard.writeText(text);toast(phone?'复制好了，到 Claude 的看板里粘贴':'复制好了，到手机版里粘贴',null)}catch{openSync('out',text)}};
+$('syin').onclick=()=>{if(isReady())openSync('in')};
+$('fsy').onsubmit=async e=>{e.preventDefault();
+  let j;try{j=JSON.parse($('sytext').value.trim())}catch{return $('sye').textContent='内容不完整，回去重新复制一次。'}
+  if(j?.sync!==1)return $('sye').textContent='这不是记账同步的内容。';
+  if(j.from===(phone?'phone':'main'))return $('sye').textContent=phone?'这是手机版自己的记录，要到看板里粘贴。':'这是看板自己的账本，要到手机版里粘贴。';
+  try{
+    if(phone){
+      for(const [k,v] of Object.entries(j.docs)){const [t,i]=k.split('/');
+        if(t==='months'){if(!okMon(i)||Object.entries(v.items).some(([x,y])=>!okId(x)||!okRow.tx(y)))throw 0}
+        else if(!okId(i)||!okRow[t==='accounts'?'acc':t==='bills'?'bill':'']?.(v))throw 0}
+      const n=window.claude.pull(j.docs);$('dsy').close();return toast(n?`更新好了，手机上还有 ${n} 处改动没给看板`:'更新好了，两边一样了',null);
+    }
+    const ws=[];let skip=0;
+    const add=(t,id,v,cur,m)=>{if(!okId(id)||v&&!okRow[t](v))throw 0;if(same(v,cur))return;if(v&&cur&&age(cur)>age(v)){skip++;return}ws.push({t,id,v:v||null,u:v?.u,...(m&&{m})})};
+    for(const [i,v] of Object.entries(j.ch.accounts||{}))add('acc',i,v,accs.get(i));
+    for(const [i,v] of Object.entries(j.ch.bills||{}))add('bill',i,v,bills.get(i));
+    for(const [m,o] of Object.entries(j.ch.months||{})){if(!okMon(m))throw 0;for(const [i,v] of Object.entries(o))add('tx',i,v,months.get(m)?.[i],m)}
+    $('dsy').close();
+    if(!ws.length)return toast('两边已经一样了',null);
+    if(await commit(ws,`同步了 ${ws.length} 处改动`+(skip?`，${skip} 处这边更新，保留这边的`:'')))say('再点“复制给手机版”，到手机上粘贴，两边就完全一样了。');
+  }catch{$('sye').textContent='内容有问题，账本没动。回去重新复制一次。'}
+};
 
 // ---------- 手动编辑 ----------
 const opts=(a,v)=>a.map(([i,n])=>`<option value="${esc(i)}"${i===v?' selected':''}>${esc(n)}</option>`).join('');
